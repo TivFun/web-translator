@@ -2,7 +2,7 @@
 
 A tiny userscript that translates text you select on any web page, using an AI model of your choice. Select some text, hover over the little icon, and the translation pops up right there. You can then type a reply in your own language and have it translated back into the original language.
 
-[Screenshot: translation popup with a reply translated into Japanese]
+<img width="407" height="304" alt="Screenshot 2026-12-12 at 12 47 29" src="https://github.com/user-attachments/assets/fb7f89ac-f32f-4576-9c5a-de5433248131" />
 
 ## Features
 
@@ -26,7 +26,7 @@ The script is now active on every page.
 1. Click the **Tampermonkey icon** in your toolbar → **Open Translator Settings**.
 2. Under **Select AI**, choose a provider, paste its **API Key**, and click **Save Settings**.
 
-[Screenshot: settings panel]
+<img width="523" height="553" alt="Screenshot 2026-12-12 at 14 47 00" src="https://github.com/user-attachments/assets/a10766f2-9045-4bd5-8c4b-a63dbe627b83" />
 
 That's it. You don't need to pick a model: each provider uses a good default unless you choose another one under **Advanced settings**.
 
@@ -64,7 +64,7 @@ Under the translation there is a reply box.
 
 For example: select a Korean comment and read it in Chinese, then type your answer in Chinese and get it back in Korean.
 
-[Screenshot: "Translate to" language dropdown]
+<img width="144" height="326" alt="Screenshot 2026-12-12 at 12 48 18" src="https://github.com/user-attachments/assets/2f7e0c70-867c-4229-a864-07c86b041722" />
 
 > **How the language is detected:** the AI reports the source language along with the translation. If it doesn't, the script guesses from the writing system (Korean, Japanese, Chinese, Cyrillic, Thai, Arabic). It can't tell Latin-script languages apart this way, so it falls back to English; just choose the right language from the dropdown.
 
@@ -93,7 +93,7 @@ Under **Advanced settings** (collapsed by default):
 2. The script asks the provider which models your key can use. Click the **Model** box and pick one from the suggestions, or type any model name yourself.
 3. Click **Save Settings**.
 
-[Screenshot: advanced settings with the Fetch list button]
+<img width="543" height="664" alt="Screenshot 2026-12-12 at 14 47 18" src="https://github.com/user-attachments/assets/0eae5440-b020-4a70-84f9-f17bce05dfe1" />
 
 **Fetch list** doubles as a quick check of your setup: if the key is wrong or the provider can't be reached, you'll see a plain-language message saying so.
 
