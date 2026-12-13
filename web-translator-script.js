@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Minimalist AI Translator (Tampermonkey Version)
 // @namespace    https://tampermonkey.net/
-// @version      1.1.0
-// @description  A minimalist translator using AI APIs - add your own providers from the settings UI (per-provider API keys), no code editing required
+// @version      1.2.0
+// @description  A minimalist translator using AI APIs (ChatGPT, Gemini, Claude, DeepSeek) with per-provider API keys
 // @author       You
 // @match        *://*/*
 // @exclude      https://chrome.google.com/webstore/*
@@ -11,16 +11,13 @@
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
 // @grant        GM_addStyle
 // @run-at       document-end
 // @connect      api.openai.com
 // @connect      generativelanguage.googleapis.com
 // @connect      api.anthropic.com
-// @connect      api.x.ai
 // @connect      api.deepseek.com
-// @connect      dashscope.aliyuncs.com
-// @connect      ark.cn-beijing.volces.com
-// @connect      *
 // ==/UserScript==
 
 (function () {
@@ -36,20 +33,16 @@
   let isTranslating = false;
   let translationBox = null;
   let selectionInProgress = false; // Add tracking variable for selection state
-  let interfaceLanguage = "zh"; // Default to Chinese
+  let interfaceLanguage = "en"; // Set in loadConfiguration() (saved choice or browser language)
 
   // UI text translation table
   const uiTexts = {
     en: {
-      translatingTo: "Translating to",
-      translating: "Translating...",
+      translatingTo: "Translating to {lang}…",
       copyButton: "Copy",
       copied: "Copied",
       translationError: "Translation error:",
-      translationFailed: "Translation failed",
       requestFailed: "Translation request failed:",
-      configureApiKey: "Please configure an API key in settings",
-      selectAI: "Please select an AI model in settings",
       pleaseConfigureApi:
         "Please configure an API key and select an AI model in settings first.",
       settingsTitle: "Translator Settings",
@@ -57,149 +50,198 @@
       aiSelectLabel: "Select AI",
       apiKeyLabel: "API Key",
       apiKeyPlaceholder: "Enter API Key",
-      // Added model i18n
       modelLabel: "Model",
-      modelPlaceholder: "e.g. gpt-4o-mini or gemini-2.0-flash",
+      modelPlaceholder: "Model name, e.g. gpt-6-luna",
+      modelDefaultPlaceholder: "Leave empty to use the default: ",
+      advancedSettings: "Advanced settings",
+      fetchModelsButton: "Fetch list",
+      fetchingModels: "Fetching…",
+      modelsFetched: "Found {n} models. Click the Model box to pick one.",
+      noModelsFound: "No usable models found.",
+      enterApiKeyFirst: "Enter an API key first.",
+      errInvalidKey: "The API key is invalid or doesn't have permission.",
+      errNotFound: "Not found (404). The provider may have changed its API.",
+      errRateLimit: "Too many requests, or your quota has run out.",
+      errNetwork:
+        "Network error: couldn't reach the provider (or the connection wasn't allowed in Tampermonkey).",
+      errCannotDerive: "Can't work out the model list address from this endpoint URL.",
       targetLanguageLabel: "Target Language",
-      chinese: "Chinese",
-      japanese: "Japanese",
-      britishEnglish: "English",
       delaySecondsLabel: "Icon Display Delay (seconds)",
       maxWidthLabel: "Translation Box Max Width (pixels)",
       saveButton: "Save Settings",
       settingsSaved: "Settings saved",
-      failedToLoad: "Failed to load settings: ",
-      failedToSave: "Failed to save settings: ",
       openSettings: "Open Translator Settings",
-      // Custom provider management
-      addCustomOption: "➕ Add custom provider…",
-      customProvidersLabel: "Custom Providers",
-      noCustomProviders: "No custom providers yet",
-      npLabelPlaceholder: "Name (e.g. Moonshot)",
-      npUrlPlaceholder: "API endpoint URL",
-      npModelPlaceholder: "Default model (optional)",
-      addProviderButton: "Add Provider",
-      updateProviderButton: "Update Provider",
-      editProviderButton: "Edit",
-      cancelEditButton: "Cancel",
-      providerNeedsLabelUrl: "Please enter a name and an API endpoint URL.",
+      // Reply: translate your own text back into the source language
+      replyPlaceholder:
+        "Type a reply… (Enter to translate, Shift+Enter for a new line)",
+      replyTranslateTo: "Translate to",
+      replyButton: "Translate",
+      replyTranslating: "Translating…",
     },
     zh: {
-      translatingTo: "正在翻译成",
-      translating: "正在翻译...",
+      translatingTo: "正在翻译成{lang}…",
       copyButton: "复制",
       copied: "已复制",
       translationError: "翻译错误：",
-      translationFailed: "翻译失败",
       requestFailed: "翻译请求失败：",
-      configureApiKey: "请在设置中配置 API 密钥",
-      selectAI: "请在设置中选择 AI 模型",
       pleaseConfigureApi: "请先在设置中输入 API 密钥并选择 AI 模型。",
       settingsTitle: "翻译插件设置",
       interfaceLanguageLabel: "文/A",
       aiSelectLabel: "选择 AI",
       apiKeyLabel: "API 密钥",
       apiKeyPlaceholder: "输入API密钥",
-      // Added model i18n
       modelLabel: "模型",
-      modelPlaceholder: "如 gpt-4o-mini 或 gemini-2.0-flash",
+      modelPlaceholder: "模型名，如 gpt-6-luna",
+      modelDefaultPlaceholder: "留空则使用默认模型：",
+      advancedSettings: "高级设置",
+      fetchModelsButton: "获取列表",
+      fetchingModels: "获取中…",
+      modelsFetched: "已获取 {n} 个模型，点模型输入框即可选择。",
+      noModelsFound: "没有找到可用的模型。",
+      enterApiKeyFirst: "请先填写 API 密钥。",
+      errInvalidKey: "API 密钥无效或没有权限。",
+      errNotFound: "找不到接口（404），服务商可能调整了 API。",
+      errRateLimit: "请求太频繁，或额度已用完。",
+      errNetwork: "网络错误：连不上服务商（或未在 Tampermonkey 中允许该连接）。",
+      errCannotDerive: "无法根据这个接口地址推出模型列表地址。",
       targetLanguageLabel: "翻译目标语言",
-      chinese: "中文",
-      japanese: "日语",
-      britishEnglish: "英语",
       delaySecondsLabel: "图标显示延迟 (秒)",
       maxWidthLabel: "翻译框最大宽度 (像素)",
       saveButton: "保存设置",
       settingsSaved: "设置已保存",
-      failedToLoad: "加载设置失败: ",
-      failedToSave: "保存设置失败: ",
       openSettings: "打开翻译器设置",
-      // Custom provider management
-      addCustomOption: "➕ 添加自定义服务商…",
-      customProvidersLabel: "自定义服务商",
-      noCustomProviders: "暂无自定义服务商",
-      npLabelPlaceholder: "名称（如 Moonshot）",
-      npUrlPlaceholder: "API 接口地址",
-      npModelPlaceholder: "默认模型（可选）",
-      addProviderButton: "添加服务商",
-      updateProviderButton: "更新服务商",
-      editProviderButton: "编辑",
-      cancelEditButton: "取消",
-      providerNeedsLabelUrl: "请填写名称和 API 接口地址。",
+      // 回复：把自己输入的内容翻译回原文语言
+      replyPlaceholder: "输入回复内容…（Enter 翻译，Shift+Enter 换行）",
+      replyTranslateTo: "翻译成",
+      replyButton: "翻译",
+      replyTranslating: "翻译中…",
+    },
+    ja: {
+      translatingTo: "{lang}に翻訳中…",
+      copyButton: "コピー",
+      copied: "コピーしました",
+      translationError: "翻訳エラー：",
+      requestFailed: "翻訳リクエストに失敗しました：",
+      pleaseConfigureApi: "先に設定で API キーを入力し、AI を選択してください。",
+      settingsTitle: "翻訳ツールの設定",
+      interfaceLanguageLabel: "文/A",
+      aiSelectLabel: "AI を選択",
+      apiKeyLabel: "API キー",
+      apiKeyPlaceholder: "API キーを入力",
+      modelLabel: "モデル",
+      modelPlaceholder: "モデル名（例：gpt-6-luna）",
+      modelDefaultPlaceholder: "空欄の場合はデフォルトを使用：",
+      advancedSettings: "詳細設定",
+      fetchModelsButton: "一覧を取得",
+      fetchingModels: "取得中…",
+      modelsFetched: "{n} 件のモデルを取得しました。モデル欄をクリックして選択できます。",
+      noModelsFound: "利用できるモデルが見つかりませんでした。",
+      enterApiKeyFirst: "先に API キーを入力してください。",
+      errInvalidKey: "API キーが無効か、権限がありません。",
+      errNotFound: "見つかりません（404）。プロバイダーの API が変更された可能性があります。",
+      errRateLimit: "リクエストが多すぎるか、利用枠を使い切りました。",
+      errNetwork:
+        "ネットワークエラー：プロバイダーに接続できません（または Tampermonkey で接続が許可されていません）。",
+      errCannotDerive: "このエンドポイント URL からモデル一覧のアドレスを特定できません。",
+      targetLanguageLabel: "翻訳先の言語",
+      delaySecondsLabel: "アイコン表示までの遅延（秒）",
+      maxWidthLabel: "翻訳ボックスの最大幅（ピクセル）",
+      saveButton: "設定を保存",
+      settingsSaved: "設定を保存しました",
+      openSettings: "翻訳ツールの設定を開く",
+      // 返信：自分の文章を原文の言語に翻訳する
+      replyPlaceholder: "返信を入力…（Enter で翻訳、Shift+Enter で改行）",
+      replyTranslateTo: "翻訳先",
+      replyButton: "翻訳",
+      replyTranslating: "翻訳中…",
     },
   };
 
+  // Interface languages: native name (for the language picker) and the locale
+  // used to name other languages ("ko" -> "韩语" / "韓国語" / "Korean").
+  // To add one: add a block to uiTexts and an entry here.
+  const UI_LANGUAGES = {
+    zh: { name: "中文", locale: "zh-CN" },
+    ja: { name: "日本語", locale: "ja" },
+    en: { name: "English", locale: "en" },
+  };
+
+  // First interface language that matches the browser's preferred languages
+  function detectInterfaceLanguage() {
+    const prefs =
+      navigator.languages && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || ""];
+    for (const tag of prefs) {
+      const primary = String(tag).toLowerCase().split("-")[0];
+      if (UI_LANGUAGES[primary] && uiTexts[primary]) return primary;
+    }
+    return "en";
+  }
+
+  // The saved interface language, or the browser's if none was saved yet
+  function getInterfaceLanguage() {
+    const saved = getStoredValue("interfaceLanguage", "");
+    return UI_LANGUAGES[saved] && uiTexts[saved]
+      ? saved
+      : detectInterfaceLanguage();
+  }
+
+  // "Target Language" setting -> language code, used to show its name
+  const TARGET_LANGUAGE_CODES = {
+    chinese: "zh",
+    japanese: "ja",
+    "british-english": "en-GB",
+  };
+
   // ─── Provider registry ────────────────────────────────────────────────────
-  // Built-in providers. Users can ALSO add their own from the settings UI
-  // (stored separately and merged in via getAllProviders()), so adding a new
-  // provider normally requires NO code changes at all.
-  //
-  // Each provider is plain data (no functions) so custom ones can be persisted:
+  // Supported providers. Each entry is plain data:
   //   label        — name shown in the dropdown
   //   defaultModel — used when the user leaves the model field empty
   //   url          — API endpoint
   //   type:
-  //     "openai-compat" — standard OpenAI chat/completions format (most common;
-  //                       DeepSeek, Grok, Qwen, Doubao, Moonshot, Together… all
-  //                       use this — just point `url` at their endpoint)
+  //     "openai-compat" — standard OpenAI chat/completions format (OpenAI,
+  //                       DeepSeek and most other providers)
   //     "gemini"        — Google Generative Language API (model + key go in URL)
   //     "anthropic"     — Anthropic Messages API
   const BUILTIN_PROVIDERS = {
     openai: {
       label: "ChatGPT",
-      defaultModel: "gpt-3.5-turbo",
+      defaultModel: "gpt-6-luna",
       type: "openai-compat",
       url: "https://api.openai.com/v1/chat/completions",
     },
     gemini: {
       label: "Gemini",
-      defaultModel: "gemini-2.0-flash",
+      defaultModel: "gemini-3.5-flash-lite",
       type: "gemini",
       url: "https://generativelanguage.googleapis.com/v1beta/models",
     },
     anthropic: {
       label: "Claude",
-      defaultModel: "claude-3-haiku-20240307",
+      defaultModel: "claude-haiku-5-5",
       type: "anthropic",
       url: "https://api.anthropic.com/v1/messages",
     },
-    grok: {
-      label: "Grok",
-      defaultModel: "grok-2-latest",
-      type: "openai-compat",
-      url: "https://api.x.ai/v1/chat/completions",
-    },
     deepseek: {
       label: "DeepSeek",
-      defaultModel: "deepseek-chat",
+      defaultModel: "deepseek-flash",
       type: "openai-compat",
       url: "https://api.deepseek.com/chat/completions",
     },
-    qwen: {
-      label: "Qwen",
-      defaultModel: "qwen-plus",
-      type: "openai-compat",
-      url: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-    },
-    doubao: {
-      label: "Doubao",
-      defaultModel: "doubao-lite",
-      type: "openai-compat",
-      url: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
-    },
   };
 
-  // User-defined providers live in GM storage as { id: {label, type, url, defaultModel} }
-  function getCustomProviders() {
-    const raw = getStoredValue("customProviders", {});
-    return raw && typeof raw === "object" ? raw : {};
-  }
-  function setCustomProviders(obj) {
-    setStoredValue("customProviders", obj);
-  }
-  // Merged view used everywhere. Custom providers override built-ins on id clash.
+  // Defaults used before v1.2. The settings form used to pre-fill these and
+  // save them, pinning users to models that have since been retired.
+  const OLD_DEFAULT_MODELS = {
+    openai: "gpt-3.5-turbo",
+    gemini: "gemini-2.0-flash",
+    anthropic: "claude-3-haiku-20240307",
+    deepseek: "deepseek-chat",
+  };
+
   function getAllProviders() {
-    return Object.assign({}, BUILTIN_PROVIDERS, getCustomProviders());
+    return BUILTIN_PROVIDERS;
   }
   // Build the request URL for a provider (gemini needs model + key inlined).
   function buildProviderUrl(provider, model, apiKey) {
@@ -207,6 +249,118 @@
       return `${provider.url}/${model}:generateContent?key=${apiKey}`;
     }
     return provider.url;
+  }
+
+  // ─── Model list ───────────────────────────────────────────────────────────
+  // Where a provider lists its models, derived from its chat endpoint.
+  function getModelsUrl(provider) {
+    const url = provider.url || "";
+    if (provider.type === "gemini") return url; // …/v1beta/models
+    if (provider.type === "anthropic") {
+      return /\/messages\/?$/.test(url)
+        ? url.replace(/\/messages\/?$/, "/models")
+        : null;
+    }
+    return /\/chat\/completions\/?$/.test(url)
+      ? url.replace(/\/chat\/completions\/?$/, "/models")
+      : null;
+  }
+
+  // OpenAI's list also contains audio, image, embedding… models; keep chat ones
+  function isOpenAIChatModel(id) {
+    return (
+      /^(gpt-|o\d)/.test(id) &&
+      !/(audio|realtime|tts|transcribe|image|embedding|search|moderation|whisper|dall-e|codex|instruct|live)/.test(
+        id
+      )
+    );
+  }
+
+  // Turn an HTTP error into a message a non-developer can act on
+  function friendlyHttpError(status, data) {
+    const t = uiTexts[interfaceLanguage];
+    const err = data && data.error;
+    const msg = err ? (typeof err === "string" ? err : err.message) : "";
+    if (status === 401 || status === 403) return t.errInvalidKey;
+    // Gemini answers 400 (not 401) for a bad key
+    if (status === 400 && /api key/i.test(msg || "")) return t.errInvalidKey;
+    if (status === 404) return msg || t.errNotFound;
+    if (status === 429) return t.errRateLimit;
+    return `HTTP ${status}${msg ? ": " + msg : ""}`;
+  }
+
+  // Ask the provider which models this API key can use. Resolves to an array
+  // of model ids, newest first where the API says.
+  function fetchModelList(provider, apiKey) {
+    return new Promise((resolve, reject) => {
+      const t = uiTexts[interfaceLanguage];
+      let url = getModelsUrl(provider);
+      if (!url) {
+        reject(new Error(t.errCannotDerive));
+        return;
+      }
+      const headers = {};
+      if (provider.type === "gemini") {
+        url +=
+          (url.includes("?") ? "&" : "?") +
+          "pageSize=1000&key=" +
+          encodeURIComponent(apiKey);
+      } else if (provider.type === "anthropic") {
+        url += "?limit=1000";
+        headers["x-api-key"] = apiKey;
+        headers["anthropic-version"] = "2023-06-01";
+      } else {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        headers,
+        timeout: 15000,
+        onload(response) {
+          let data = null;
+          try {
+            data = JSON.parse(response.responseText);
+          } catch (e) {}
+          if (response.status !== 200) {
+            reject(new Error(friendlyHttpError(response.status, data)));
+            return;
+          }
+          if (!data) {
+            reject(new Error(`HTTP ${response.status}`));
+            return;
+          }
+          let ids;
+          if (provider.type === "gemini") {
+            ids = (data.models || [])
+              .filter((m) =>
+                (m.supportedGenerationMethods || []).includes("generateContent")
+              )
+              .map((m) => String(m.name || "").replace(/^models\//, ""))
+              .filter((id) => id && !/(tts|image|embedding|audio|live)/.test(id))
+              .sort()
+              .reverse();
+          } else {
+            const list = (data.data || []).slice();
+            if (list.some((m) => typeof m.created === "number")) {
+              list.sort((a, b) => (b.created || 0) - (a.created || 0));
+            }
+            ids = list.map((m) => m.id).filter(Boolean);
+            if (/api\.openai\.com/.test(provider.url)) {
+              ids = ids.filter(isOpenAIChatModel);
+            }
+          }
+          resolve([...new Set(ids)]);
+        },
+        onerror() {
+          reject(new Error(t.errNetwork));
+        },
+        ontimeout() {
+          reject(new Error(t.errNetwork));
+        },
+      });
+    });
   }
   // ──────────────────────────────────────────────────────────────────────────
 
@@ -249,6 +403,19 @@
     }
     setStoredValue("legacyKeyMigrated", true);
   }
+
+  // One-time migration for v1.2 (new default models).
+  function migrateProvidersIfNeeded() {
+    if (getStoredValue("providersMigratedV12", false)) return;
+
+    // Models saved only because the form pre-filled the old default: clear
+    // them so the current default applies (and future updates do too).
+    Object.entries(OLD_DEFAULT_MODELS).forEach(([id, oldDefault]) => {
+      if (getModelFor(id) === oldDefault) setModelFor(id, "");
+    });
+
+    setStoredValue("providersMigratedV12", true);
+  }
   // ──────────────────────────────────────────────────────────────────────────
 
   // Load configuration from storage
@@ -256,7 +423,7 @@
     delaySeconds = getStoredValue("delaySeconds", 0.5);
     maxWidth = getStoredValue("maxWidth", 400);
     targetLanguage = getStoredValue("targetLanguage", "chinese");
-    interfaceLanguage = getStoredValue("interfaceLanguage", "zh");
+    interfaceLanguage = getInterfaceLanguage();
 
     console.log("Configuration loaded:", {
       delaySeconds,
@@ -273,7 +440,18 @@
       japanese: "Japanese",
       "british-english": "English",
     };
-    return languages[langCode] || "Chinese";
+    if (languages[langCode]) return languages[langCode];
+    // ISO codes such as "ko" or "zh-Hant" (used by the reply feature)
+    if (langCode) {
+      try {
+        const name = new Intl.DisplayNames(["en"], { type: "language" }).of(
+          langCode
+        );
+        if (name) return name;
+      } catch (e) {}
+      return langCode;
+    }
+    return "Chinese";
   }
 
   // Get system prompt optimised for different languages
@@ -302,18 +480,86 @@
           "Please translate the text into British English, using British spelling conventions (such as 'colour' rather than 'color'), and British expressions.";
         break;
       default:
-        basePrompt += "Please provide an accurate translation.";
+        basePrompt += `Please translate the text into natural, fluent ${getTargetLanguageDescription(
+          languageCode
+        )}. Output only the translation, without explanations.`;
     }
 
     return basePrompt;
   }
+
+  // ─── Source-language detection & reply languages ──────────────────────────
+  // When translating a selection we ask the model to put the source language
+  // code on the first line, e.g. "[[ko]]". The reply box then translates the
+  // user's own text back into that language.
+  const SOURCE_LANG_INSTRUCTION =
+    " Before the translation, output the language code of the ORIGINAL text on its own first line, in the exact form [[xx]] using an ISO 639-1 code (e.g. [[ko]], [[en]], [[ja]]; for Chinese use [[zh-Hans]] or [[zh-Hant]]). After that line, output only the translation.";
+
+  // Languages offered in the reply dropdown (the detected one is added if missing)
+  const REPLY_LANGUAGES = [
+    "ko", "ja", "en", "zh-Hans", "zh-Hant", "fr", "de", "es",
+    "pt", "it", "ru", "vi", "th", "id", "ar",
+  ];
+
+  function normalizeLangCode(code) {
+    if (!code) return null;
+    const lower = String(code).trim().replace(/_/g, "-").toLowerCase();
+    if (["zh", "zh-cn", "zh-sg", "zh-hans"].includes(lower)) return "zh-Hans";
+    if (["zh-tw", "zh-hk", "zh-mo", "zh-hant"].includes(lower)) return "zh-Hant";
+    // Keep only the primary subtag for everything else ("en-US" -> "en")
+    const primary = lower.split("-")[0];
+    return /^[a-z]{2,3}$/.test(primary) ? primary : null;
+  }
+
+  // Strip the "[[xx]]" marker from a model reply. Returns { lang, text }.
+  function extractSourceLang(raw) {
+    const m = /^\s*\[\[\s*([A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*)\s*\]\]\s*/.exec(
+      raw || ""
+    );
+    if (!m) return { lang: null, text: raw };
+    return { lang: normalizeLangCode(m[1]), text: raw.slice(m[0].length) };
+  }
+
+  // Fallback when the model ignored the instruction: guess from the script.
+  function detectLangByScript(text) {
+    if (/[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/.test(text)) return "ko";
+    if (/[\u3040-\u30ff]/.test(text)) return "ja";
+    if (/[\u4e00-\u9fff]/.test(text)) return "zh-Hans";
+    if (/[\u0400-\u04ff]/.test(text)) return "ru";
+    if (/[\u0e00-\u0e7f]/.test(text)) return "th";
+    if (/[\u0600-\u06ff]/.test(text)) return "ar";
+    return null; // Latin script etc. — can't tell reliably
+  }
+
+  // Language name in the interface language ("ko" -> "韩语" / "韓国語" / "Korean")
+  function getLanguageDisplayName(code) {
+    try {
+      const locale = (UI_LANGUAGES[interfaceLanguage] || UI_LANGUAGES.en).locale;
+      return (
+        new Intl.DisplayNames([locale], { type: "language" }).of(code) || code
+      );
+    } catch (e) {
+      return code;
+    }
+  }
+
+  // True if translateText() resolved with one of its own error messages
+  function isErrorResult(raw) {
+    return Object.values(uiTexts).some(
+      (t) =>
+        raw === t.pleaseConfigureApi ||
+        (typeof raw === "string" && raw.startsWith(t.translationError))
+    );
+  }
+  // ──────────────────────────────────────────────────────────────────────────
 
   // Translate text function
   async function translateText(
     text,
     preserveFormat = false,
     structure = null,
-    requestTargetLang = null
+    requestTargetLang = null,
+    options = {}
   ) {
     console.log("Starting text translation:", text);
     console.log("Preserve format:", preserveFormat);
@@ -324,12 +570,9 @@
       const selectedAI = getStoredValue("selectedAI");
       const apiKey = getApiKeyFor(selectedAI);
       const storedTargetLanguage = getStoredValue("targetLanguage", "chinese");
-      const storedInterfaceLanguage = getStoredValue("interfaceLanguage", "zh");
       // Model name for this provider (user-configurable, may be empty)
       const modelName = getModelFor(selectedAI);
-
-      // Default to Chinese interface
-      const uiLang = storedInterfaceLanguage || "zh";
+      const uiLang = getInterfaceLanguage();
 
       if (!apiKey) {
         return uiTexts[uiLang].pleaseConfigureApi;
@@ -344,6 +587,9 @@
         requestTargetLang || storedTargetLanguage || "chinese";
       const languageName = getTargetLanguageDescription(languageCode);
       console.log("Target language:", languageName);
+      const systemPrompt =
+        getSystemPrompt(languageCode, preserveFormat) +
+        (options.detectSource ? SOURCE_LANG_INSTRUCTION : "");
 
       let prompt = "";
       if (preserveFormat && structure) {
@@ -360,8 +606,10 @@
       console.log("Prompt content:", prompt);
 
       const provider = getAllProviders()[selectedAI];
-      const effectiveModel =
-        modelName || (provider && provider.defaultModel) || "gpt-3.5-turbo";
+      if (!provider) {
+        return uiTexts[uiLang].pleaseConfigureApi;
+      }
+      const effectiveModel = modelName || provider.defaultModel;
 
       return new Promise((resolve, reject) => {
         const requestDetails = {
@@ -370,44 +618,36 @@
             "Content-Type": "application/json",
           },
           onload: function (response) {
+            let data = null;
             try {
-              const data = JSON.parse(response.responseText);
+              data = JSON.parse(response.responseText);
+            } catch (e) {}
+            if (response.status !== 200 || !data) {
+              reject(new Error(friendlyHttpError(response.status, data)));
+              return;
+            }
 
-              const providerType = provider ? provider.type : "openai-compat";
-              if (providerType === "gemini") {
-                if (response.status !== 200) {
-                  throw new Error(
-                    data.error?.message || "Google Gemini API error"
-                  );
-                }
+            try {
+              if (provider.type === "gemini") {
                 translatedText =
                   data.candidates[0].content.parts[0].text.trim();
-              } else if (providerType === "anthropic") {
-                if (response.status !== 200) {
-                  throw new Error(data.error?.message || "Anthropic API error");
-                }
+              } else if (provider.type === "anthropic") {
                 translatedText = (
                   data.content && data.content[0] && data.content[0].text
                     ? data.content[0].text
                     : ""
                 ).trim();
               } else {
-                // openai-compat: OpenAI, Grok, DeepSeek, Qwen, Doubao, etc.
-                if (response.status !== 200) {
-                  throw new Error(
-                    data.error?.message || "Chat Completions API error"
-                  );
-                }
+                // openai-compat: OpenAI, DeepSeek
                 translatedText = data.choices[0].message.content.trim();
               }
-
               resolve(translatedText);
             } catch (error) {
               reject(error);
             }
           },
           onerror: function () {
-            reject(new Error("Network error"));
+            reject(new Error(uiTexts[interfaceLanguage].errNetwork));
           },
         };
 
@@ -420,7 +660,7 @@
                 parts: [
                   {
                     text:
-                      getSystemPrompt(languageCode, preserveFormat) +
+                      systemPrompt +
                       "\n" +
                       prompt,
                   },
@@ -434,7 +674,7 @@
           requestDetails.headers["anthropic-version"] = "2023-06-01";
           requestDetails.data = JSON.stringify({
             model: effectiveModel,
-            system: getSystemPrompt(languageCode, preserveFormat),
+            system: systemPrompt,
             messages: [{ role: "user", content: prompt }],
             max_tokens: 1024,
           });
@@ -448,7 +688,7 @@
             messages: [
               {
                 role: "system",
-                content: getSystemPrompt(languageCode, preserveFormat),
+                content: systemPrompt,
               },
               { role: "user", content: prompt },
             ],
@@ -459,8 +699,7 @@
       });
     } catch (error) {
       console.error("Error during translation:", error);
-      const storedInterfaceLanguage = getStoredValue("interfaceLanguage", "zh");
-      return `${uiTexts[storedInterfaceLanguage].translationError}${error.message}`;
+      return `${uiTexts[getInterfaceLanguage()].translationError}${error.message}`;
     }
   }
 
@@ -544,6 +783,20 @@
     if (isTranslating) return;
 
     const selection = window.getSelection();
+
+    // Ignore mouseups that belong to the translation box, e.g. selecting text
+    // in the reply input and releasing the mouse outside the box
+    if (translationBox) {
+      const anchor = selection.anchorNode;
+      const anchorEl =
+        anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+      if (
+        translationBox.contains(document.activeElement) ||
+        (anchorEl && translationBox.contains(anchorEl))
+      ) {
+        return;
+      }
+    }
     const selectedText = selection.toString().trim();
 
     // Clear any existing timeout
@@ -649,24 +902,29 @@
 
     isTranslating = true;
 
-    // Get target language display name
-    const languageNames = {
-      chinese: interfaceLanguage === "zh" ? "中文" : "Chinese",
-      japanese: interfaceLanguage === "zh" ? "日语" : "Japanese",
-      "british-english": interfaceLanguage === "zh" ? "英语" : "English",
-    };
-    const displayLanguage =
-      languageNames[targetLanguage] ||
-      (interfaceLanguage === "zh" ? "中文" : "Chinese");
-
-    // Show loading prompt, including target language information
-    const loadingText = `${uiTexts[interfaceLanguage].translatingTo} ${displayLanguage}...`;
+    // Show loading prompt, including the target language's name
+    const displayLanguage = getLanguageDisplayName(
+      TARGET_LANGUAGE_CODES[targetLanguage] || "zh"
+    );
+    const loadingText = uiTexts[interfaceLanguage].translatingTo.replace(
+      "{lang}",
+      displayLanguage
+    );
     showTranslationBox(loadingText, true);
 
     // Translate text
-    translateText(selectedText, true, null, targetLanguage)
-      .then((translation) => {
-        showTranslationBox(translation, false);
+    translateText(selectedText, true, null, targetLanguage, {
+      detectSource: true,
+    })
+      .then((raw) => {
+        if (isErrorResult(raw)) {
+          showTranslationBox(raw, false);
+          return;
+        }
+        const { lang, text } = extractSourceLang(raw);
+        const sourceLang = lang || detectLangByScript(selectedText);
+        console.log("Detected source language:", sourceLang);
+        showTranslationBox(text, false, { reply: true, sourceLang });
       })
       .catch((error) => {
         console.error("Translation request error:", error);
@@ -680,8 +938,160 @@
       });
   }
 
+  // Copy text and flash "Copied" on the button
+  function copyToClipboard(textToCopy, button) {
+    const textArea = document.createElement("textarea");
+    textArea.value = textToCopy;
+    textArea.style.position = "fixed";
+    textArea.style.left = "-9999px";
+    // Put it inside the box so focus moving to it doesn't close the box
+    (translationBox || document.body).appendChild(textArea);
+    textArea.select();
+
+    try {
+      if (document.execCommand("copy")) {
+        button.innerText = uiTexts[interfaceLanguage].copied;
+        button.classList.add("copied");
+        setTimeout(() => {
+          button.innerText = uiTexts[interfaceLanguage].copyButton;
+          button.classList.remove("copied");
+        }, 1500);
+      }
+    } catch (err) {
+      console.error("Copy failed:", err);
+    }
+
+    textArea.remove();
+  }
+
+  // Move/limit the box so it stays on screen after its content grows
+  function keepTranslationBoxInView() {
+    if (!translationBox) return;
+    const margin = 10;
+    const vh = window.innerHeight;
+    let rect = translationBox.getBoundingClientRect();
+    if (rect.height > vh - margin * 2) {
+      translationBox.style.maxHeight = vh - margin * 2 + "px";
+      translationBox.style.overflowY = "auto";
+      rect = translationBox.getBoundingClientRect();
+    }
+    if (rect.bottom > vh - margin) {
+      translationBox.style.top =
+        Math.max(margin, vh - margin - rect.height) + "px";
+    }
+  }
+
+  // Reply section: type in your own language, translate into the source language
+  function createReplySection(sourceLang) {
+    const t = uiTexts[interfaceLanguage];
+
+    const section = document.createElement("div");
+    section.className = "ai-translator-reply";
+
+    const input = document.createElement("textarea");
+    input.className = "ai-translator-reply-input";
+    input.rows = 2;
+    input.placeholder = t.replyPlaceholder;
+
+    const bar = document.createElement("div");
+    bar.className = "ai-translator-reply-bar";
+
+    const label = document.createElement("span");
+    label.textContent = t.replyTranslateTo;
+
+    const langSelect = document.createElement("select");
+    langSelect.className = "ai-translator-reply-lang";
+    const defaultLang = sourceLang || "en";
+    const codes = REPLY_LANGUAGES.slice();
+    if (!codes.includes(defaultLang)) codes.unshift(defaultLang);
+    codes.forEach((code) => {
+      const opt = document.createElement("option");
+      opt.value = code;
+      opt.textContent = getLanguageDisplayName(code);
+      langSelect.appendChild(opt);
+    });
+    langSelect.value = defaultLang;
+
+    const sendButton = document.createElement("button");
+    sendButton.className = "ai-translator-reply-button";
+    sendButton.textContent = t.replyButton;
+
+    bar.append(label, langSelect, sendButton);
+
+    const result = document.createElement("div");
+    result.className = "ai-translator-reply-result";
+    result.style.display = "none";
+    const resultHeader = document.createElement("div");
+    resultHeader.className = "translation-header";
+    const resultCopy = document.createElement("button");
+    resultCopy.className = "ai-translator-copy-button";
+    resultCopy.textContent = t.copyButton;
+    resultHeader.appendChild(resultCopy);
+    const resultText = document.createElement("div");
+    resultText.className = "translation-content ai-translator-reply-text";
+    result.append(resultHeader, resultText);
+
+    section.append(input, bar, result);
+
+    // Keep the page's own keyboard shortcuts from firing while typing here
+    ["keydown", "keyup", "keypress"].forEach((type) =>
+      input.addEventListener(type, (e) => e.stopPropagation())
+    );
+
+    let busy = false;
+    const submit = () => {
+      const text = input.value.trim();
+      if (!text || busy) return;
+      busy = true;
+      sendButton.disabled = true;
+      sendButton.textContent = t.replyTranslating;
+
+      translateText(text, true, null, langSelect.value)
+        .then((translation) => {
+          resultText.textContent = translation;
+        })
+        .catch((error) => {
+          resultText.textContent = t.requestFailed + " " + error.message;
+        })
+        .finally(() => {
+          busy = false;
+          sendButton.disabled = false;
+          sendButton.textContent = t.replyButton;
+          result.style.display = "";
+          keepTranslationBoxInView();
+        });
+    };
+
+    input.addEventListener("keydown", (e) => {
+      // Enter = translate, Shift+Enter = new line. Ignore the Enter that an
+      // IME (Chinese/Japanese/Korean input method) uses to confirm a word.
+      if (
+        e.key === "Enter" &&
+        !e.shiftKey &&
+        !e.isComposing &&
+        e.keyCode !== 229
+      ) {
+        e.preventDefault();
+        submit();
+      }
+    });
+
+    sendButton.addEventListener("click", (e) => {
+      e.preventDefault();
+      submit();
+    });
+
+    resultCopy.addEventListener("click", (e) => {
+      e.preventDefault();
+      copyToClipboard(resultText.innerText.trim(), resultCopy);
+    });
+
+    return section;
+  }
+
   // Display translation box or loading prompt - macOS style version
-  function showTranslationBox(translation, isLoading = false) {
+  // options: { reply: boolean, sourceLang: string|null }
+  function showTranslationBox(translation, isLoading = false, options = {}) {
     console.log("Creating translation box");
 
     // Remove existing translation box
@@ -746,40 +1156,16 @@
       translationBox.appendChild(headerDiv);
       translationBox.appendChild(contentDiv);
 
+      // Reply box: translate your own text back into the source language
+      if (options.reply) {
+        translationBox.appendChild(createReplySection(options.sourceLang));
+      }
+
       // Copy button event handling
       copyButton.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-
-        // Get text from translation content area
-        const textToCopy = contentDiv.innerText.trim();
-
-        // Use reliable copy method
-        const textArea = document.createElement("textarea");
-        textArea.value = textToCopy;
-        textArea.style.position = "fixed";
-        textArea.style.left = "-9999px";
-        document.body.appendChild(textArea);
-        textArea.select();
-
-        try {
-          const successful = document.execCommand("copy");
-          if (successful) {
-            // Indicate copy success
-            const originalText = copyButton.innerText;
-            copyButton.innerText = uiTexts[interfaceLanguage].copied;
-            copyButton.classList.add("copied");
-
-            setTimeout(() => {
-              copyButton.innerText = originalText;
-              copyButton.classList.remove("copied");
-            }, 1500);
-          }
-        } catch (err) {
-          console.error("Copy failed:", err);
-        }
-
-        document.body.removeChild(textArea);
+        copyToClipboard(contentDiv.innerText.trim(), copyButton);
       });
     }
 
@@ -922,8 +1308,9 @@
                         <div class="settings-group">
                             <label for="interface-language">${uiTexts[interfaceLanguage].interfaceLanguageLabel}</label>
                             <select id="interface-language">
-                                <option value="zh">${uiTexts[interfaceLanguage].chinese}</option>
-                                <option value="en">English</option>
+                                ${Object.entries(UI_LANGUAGES)
+                                  .map(([code, l]) => `<option value="${code}">${l.name}</option>`)
+                                  .join("")}
                             </select>
                         </div>
 
@@ -933,35 +1320,7 @@
                                 ${Object.entries(getAllProviders())
                                   .map(([id, p]) => `<option value="${id}">${p.label}</option>`)
                                   .join("")}
-                                <option value="__add_custom__">${uiTexts[interfaceLanguage].addCustomOption}</option>
                             </select>
-                        </div>
-
-                        <div class="settings-group" id="custom-provider-section" style="display:none">
-                            <div class="custom-provider-header">
-                                <label>${uiTexts[interfaceLanguage].customProvidersLabel}</label>
-                                <button type="button" id="close-custom-btn" class="close-custom-button">×</button>
-                            </div>
-                            <div id="custom-provider-list"></div>
-                            <div class="add-provider-form">
-                                <input type="text" id="np-label" placeholder="${uiTexts[interfaceLanguage].npLabelPlaceholder}" />
-                                <select id="np-type">
-                                    <option value="openai-compat">OpenAI-compatible</option>
-                                    <option value="gemini">Gemini</option>
-                                    <option value="anthropic">Anthropic</option>
-                                </select>
-                                <input type="text" id="np-url" placeholder="${uiTexts[interfaceLanguage].npUrlPlaceholder}" />
-                                <input type="text" id="np-model" placeholder="${uiTexts[interfaceLanguage].npModelPlaceholder}" />
-                                <div class="add-provider-actions">
-                                    <button type="button" id="add-provider-btn" class="add-provider-button">${uiTexts[interfaceLanguage].addProviderButton}</button>
-                                    <button type="button" id="cancel-edit-btn" class="cancel-edit-button" style="display:none">${uiTexts[interfaceLanguage].cancelEditButton}</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="settings-group">
-                            <label for="model-name">${uiTexts[interfaceLanguage].modelLabel}</label>
-                            <input type="text" id="model-name" placeholder="${uiTexts[interfaceLanguage].modelPlaceholder}" />
                         </div>
 
                         <div class="settings-group">
@@ -972,21 +1331,35 @@
                         <div class="settings-group">
                             <label for="target-language">${uiTexts[interfaceLanguage].targetLanguageLabel}</label>
                             <select id="target-language">
-                                <option value="chinese">${uiTexts[interfaceLanguage].chinese}</option>
-                                <option value="japanese">${uiTexts[interfaceLanguage].japanese}</option>
-                                <option value="british-english">${uiTexts[interfaceLanguage].britishEnglish}</option>
+                                ${Object.entries(TARGET_LANGUAGE_CODES)
+                                  .map(([value, code]) => `<option value="${value}">${getLanguageDisplayName(code)}</option>`)
+                                  .join("")}
                             </select>
                         </div>
 
-                        <div class="settings-group">
-                            <label for="delay-seconds">${uiTexts[interfaceLanguage].delaySecondsLabel}</label>
-                            <input type="number" id="delay-seconds" min="0.1" max="5" step="0.1" value="0.5" />
-                        </div>
+                        <details class="advanced-settings">
+                            <summary id="advanced-summary">${uiTexts[interfaceLanguage].advancedSettings}</summary>
 
-                        <div class="settings-group">
-                            <label for="max-width">${uiTexts[interfaceLanguage].maxWidthLabel}</label>
-                            <input type="number" id="max-width" min="200" max="1000" step="10" value="400" />
-                        </div>
+                            <div class="settings-group">
+                                <label for="model-name">${uiTexts[interfaceLanguage].modelLabel}</label>
+                                <div class="model-row">
+                                    <input type="text" id="model-name" list="ai-translator-model-options" autocomplete="off" />
+                                    <button type="button" id="fetch-models-btn" class="fetch-models-button">${uiTexts[interfaceLanguage].fetchModelsButton}</button>
+                                </div>
+                                <datalist id="ai-translator-model-options"></datalist>
+                                <div id="model-status" class="model-status"></div>
+                            </div>
+
+                            <div class="settings-group">
+                                <label for="delay-seconds">${uiTexts[interfaceLanguage].delaySecondsLabel}</label>
+                                <input type="number" id="delay-seconds" min="0.1" max="5" step="0.1" value="0.5" />
+                            </div>
+
+                            <div class="settings-group">
+                                <label for="max-width">${uiTexts[interfaceLanguage].maxWidthLabel}</label>
+                                <input type="number" id="max-width" min="200" max="1000" step="10" value="400" />
+                            </div>
+                        </details>
 
                         <button id="save-settings" class="save-button">${uiTexts[interfaceLanguage].saveButton}</button>
                         <div id="settings-status" class="settings-status"></div>
@@ -998,22 +1371,38 @@
     document.body.appendChild(settingsContainer);
 
     // Load current settings
-    document.getElementById("interface-language").value = getStoredValue(
-      "interfaceLanguage",
-      "zh"
-    );
-    document.getElementById("ai-select").value = getStoredValue(
-      "selectedAI",
-      ""
-    );
-    // Fill the API key + model fields for a given provider. The model field
-    // shows the provider's saved model, or its default as a starting point.
-    function loadProviderFields(providerId) {
+    document.getElementById("interface-language").value = interfaceLanguage;
+    const storedAI = getStoredValue("selectedAI", "");
+    document.getElementById("ai-select").value = getAllProviders()[storedAI]
+      ? storedAI
+      : Object.keys(getAllProviders())[0];
+
+    // Status line under the model field ("success" | "error" | "")
+    function setModelStatus(text, kind) {
+      const el = document.getElementById("model-status");
+      el.textContent = text;
+      el.className = "model-status" + (kind ? " " + kind : "");
+    }
+
+    // The model field stays empty unless the user picked a model; the
+    // placeholder shows which default will be used instead.
+    function updateModelPlaceholder(providerId) {
       const p = getAllProviders()[providerId];
+      const t = uiTexts[interfaceLanguage];
+      document.getElementById("model-name").placeholder =
+        p && p.defaultModel
+          ? t.modelDefaultPlaceholder + p.defaultModel
+          : t.modelPlaceholder;
+    }
+
+    // Fill the API key + model fields for a given provider.
+    function loadProviderFields(providerId) {
       document.getElementById("api-key").value = getApiKeyFor(providerId);
-      const storedModel = getModelFor(providerId);
-      document.getElementById("model-name").value =
-        storedModel || (p && p.defaultModel) || "";
+      document.getElementById("model-name").value = getModelFor(providerId);
+      updateModelPlaceholder(providerId);
+      // Fetched model suggestions belong to one provider
+      document.getElementById("ai-translator-model-options").innerHTML = "";
+      setModelStatus("", "");
     }
     loadProviderFields(document.getElementById("ai-select").value);
     document.getElementById("target-language").value = getStoredValue(
@@ -1029,171 +1418,61 @@
       400
     );
 
-    // ─── Custom provider management ───────────────────────────────────────────
-    // Re-render the dropdown so newly added/removed providers show up live.
-    function refreshProviderDropdown(selectId) {
-      const aiSelect = document.getElementById("ai-select");
-      const all = getAllProviders();
-      const keepSelection = selectId || aiSelect.value;
-      aiSelect.innerHTML =
-        Object.entries(all)
-          .map(([id, p]) => `<option value="${id}">${p.label}</option>`)
-          .join("") +
-        `<option value="__add_custom__">${uiTexts[interfaceLanguage].addCustomOption}</option>`;
-      if (all[keepSelection]) aiSelect.value = keepSelection;
-      loadProviderFields(aiSelect.value);
-    }
-
-    // Which custom provider the form is currently editing (null = add mode).
-    let editingProviderId = null;
-
-    // Put the form back into "add" mode and clear it.
-    function resetProviderForm() {
-      editingProviderId = null;
-      document.getElementById("np-label").value = "";
-      document.getElementById("np-url").value = "";
-      document.getElementById("np-model").value = "";
-      document.getElementById("np-type").value = "openai-compat";
-      document.getElementById("add-provider-btn").textContent =
-        uiTexts[interfaceLanguage].addProviderButton;
-      document.getElementById("cancel-edit-btn").style.display = "none";
-    }
-
-    // Load a provider's values into the form and switch to "edit" mode.
-    function startEditingProvider(id) {
-      const p = getCustomProviders()[id];
-      if (!p) return;
-      editingProviderId = id;
-      document.getElementById("np-label").value = p.label;
-      document.getElementById("np-type").value = p.type;
-      document.getElementById("np-url").value = p.url;
-      document.getElementById("np-model").value = p.defaultModel || "";
-      document.getElementById("add-provider-btn").textContent =
-        uiTexts[interfaceLanguage].updateProviderButton;
-      document.getElementById("cancel-edit-btn").style.display = "";
-    }
-
-    // Render the list of user-added providers, each with edit + delete buttons.
-    function renderCustomProviderList() {
-      const listEl = document.getElementById("custom-provider-list");
-      const custom = getCustomProviders();
-      const ids = Object.keys(custom);
-      if (ids.length === 0) {
-        listEl.innerHTML = `<div class="custom-provider-empty">${uiTexts[interfaceLanguage].noCustomProviders}</div>`;
-        return;
-      }
-      listEl.innerHTML = ids
-        .map(
-          (id) => `
-            <div class="custom-provider-item" data-id="${id}">
-              <span class="cp-name">${custom[id].label}</span>
-              <span class="cp-type">${custom[id].type}</span>
-              <button type="button" class="cp-edit" data-id="${id}">${uiTexts[interfaceLanguage].editProviderButton}</button>
-              <button type="button" class="cp-delete" data-id="${id}">×</button>
-            </div>`
-        )
-        .join("");
-      listEl.querySelectorAll(".cp-edit").forEach((btn) => {
-        btn.addEventListener("click", function () {
-          startEditingProvider(this.getAttribute("data-id"));
-        });
-      });
-      listEl.querySelectorAll(".cp-delete").forEach((btn) => {
-        btn.addEventListener("click", function () {
-          const id = this.getAttribute("data-id");
-          const obj = getCustomProviders();
-          delete obj[id];
-          setCustomProviders(obj);
-          if (editingProviderId === id) resetProviderForm();
-          renderCustomProviderList();
-          refreshProviderDropdown();
-        });
-      });
-    }
-
-    renderCustomProviderList();
-
-    // Show / hide the custom-provider management panel.
-    function openCustomSection() {
-      document.getElementById("custom-provider-section").style.display = "";
-      renderCustomProviderList();
-    }
-    function closeCustomSection() {
-      resetProviderForm();
-      document.getElementById("custom-provider-section").style.display = "none";
-    }
-
-    // Remember the last real provider so the "➕ add" entry can revert to it.
-    let lastRealProvider = document.getElementById("ai-select").value;
     document.getElementById("ai-select").addEventListener("change", function () {
-      if (this.value === "__add_custom__") {
-        // Not a real provider — open the panel and restore the previous choice.
-        this.value = lastRealProvider;
-        openCustomSection();
-        return;
-      }
-      lastRealProvider = this.value;
       loadProviderFields(this.value);
     });
 
+    // "Fetch list": ask the provider for its models and offer them as
+    // suggestions in the model field. Also a quick check that the key works.
     document
-      .getElementById("close-custom-btn")
-      .addEventListener("click", closeCustomSection);
-
-    document
-      .getElementById("cancel-edit-btn")
-      .addEventListener("click", resetProviderForm);
-
-    document
-      .getElementById("add-provider-btn")
+      .getElementById("fetch-models-btn")
       .addEventListener("click", function () {
-        const label = document.getElementById("np-label").value.trim();
-        const type = document.getElementById("np-type").value;
-        const url = document.getElementById("np-url").value.trim();
-        const defaultModel = document.getElementById("np-model").value.trim();
-
-        if (!label || !url) {
-          alert(uiTexts[interfaceLanguage].providerNeedsLabelUrl);
+        const t = uiTexts[interfaceLanguage];
+        const providerId = document.getElementById("ai-select").value;
+        const provider = getAllProviders()[providerId];
+        const apiKey = document.getElementById("api-key").value.trim();
+        if (!provider) return;
+        if (!apiKey) {
+          setModelStatus(t.enterApiKeyFirst, "error");
           return;
         }
 
-        const obj = getCustomProviders();
-        let id;
-        if (editingProviderId) {
-          // Edit mode: update in place, keeping the same id (and any saved key).
-          id = editingProviderId;
-          obj[id] = { label, type, url, defaultModel };
-        } else {
-          // Add mode: derive a stable id, unique against built-ins + customs.
-          const base =
-            label
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/^-|-$/g, "") || "provider";
-          const all = getAllProviders();
-          id = base;
-          let n = 2;
-          while (all[id]) id = `${base}-${n++}`;
-          obj[id] = { label, type, url, defaultModel };
-        }
-        setCustomProviders(obj);
+        const btn = this;
+        btn.disabled = true;
+        btn.textContent = t.fetchingModels;
+        setModelStatus("", "");
 
-        const wasEditing = editingProviderId !== null;
-        resetProviderForm();
-        renderCustomProviderList();
+        // Ignore a late result if the user switched provider meanwhile
+        const stillCurrent = () =>
+          document.getElementById("ai-select").value === providerId;
 
-        if (wasEditing) {
-          // Editing: keep whatever provider was selected, just refresh labels.
-          refreshProviderDropdown(lastRealProvider);
-        } else {
-          // Adding: select the new provider and collapse the panel, landing
-          // the user back on the simple two-step flow.
-          refreshProviderDropdown(id);
-          lastRealProvider = id;
-          closeCustomSection();
-        }
+        fetchModelList(provider, apiKey)
+          .then((ids) => {
+            if (!stillCurrent()) return;
+            const datalist = document.getElementById(
+              "ai-translator-model-options"
+            );
+            datalist.innerHTML = "";
+            ids.forEach((id) => {
+              const opt = document.createElement("option");
+              opt.value = id;
+              datalist.appendChild(opt);
+            });
+            if (ids.length) {
+              setModelStatus(t.modelsFetched.replace("{n}", ids.length), "success");
+            } else {
+              setModelStatus(t.noModelsFound, "error");
+            }
+          })
+          .catch((error) => {
+            if (stillCurrent()) setModelStatus(error.message, "error");
+          })
+          .finally(() => {
+            btn.disabled = false;
+            btn.textContent = uiTexts[interfaceLanguage].fetchModelsButton;
+          });
       });
-    // ──────────────────────────────────────────────────────────────────────────
+
 
     // Interface language change handler
     document
@@ -1211,8 +1490,11 @@
           uiTexts[selectedLang].aiSelectLabel;
         document.querySelector('label[for="model-name"]').textContent =
           uiTexts[selectedLang].modelLabel;
-        document.getElementById("model-name").placeholder =
-          uiTexts[selectedLang].modelPlaceholder;
+        updateModelPlaceholder(document.getElementById("ai-select").value);
+        document.getElementById("advanced-summary").textContent =
+          uiTexts[selectedLang].advancedSettings;
+        document.getElementById("fetch-models-btn").textContent =
+          uiTexts[selectedLang].fetchModelsButton;
         document.querySelector('label[for="api-key"]').textContent =
           uiTexts[selectedLang].apiKeyLabel;
         document.getElementById("api-key").placeholder =
@@ -1226,20 +1508,27 @@
         document.getElementById("save-settings").textContent =
           uiTexts[selectedLang].saveButton;
 
-        // Update target language options
+        // Target language names follow the interface language
         const targetSelect = document.getElementById("target-language");
-        targetSelect.options[0].textContent = uiTexts[selectedLang].chinese;
-        targetSelect.options[1].textContent = uiTexts[selectedLang].japanese;
-        targetSelect.options[2].textContent =
-          uiTexts[selectedLang].britishEnglish;
+        Array.from(targetSelect.options).forEach((opt) => {
+          opt.textContent = getLanguageDisplayName(
+            TARGET_LANGUAGE_CODES[opt.value]
+          );
+        });
+
+        // Any status line still shows the old language
+        setModelStatus("", "");
       });
 
-    // Close settings
+    // Close without saving: undo a language switch that was only previewed
+    function closeSettings() {
+      settingsContainer.remove();
+      interfaceLanguage = getInterfaceLanguage();
+    }
+
     document
       .getElementById("close-settings")
-      .addEventListener("click", function () {
-        settingsContainer.remove();
-      });
+      .addEventListener("click", closeSettings);
 
     // Save settings
     document
@@ -1264,13 +1553,18 @@
 
         // Key + model belong to the currently selected provider
         setApiKeyFor(selectedAI, document.getElementById("api-key").value.trim());
-        setModelFor(
-          selectedAI,
-          document.getElementById("model-name").value.trim()
-        );
+        // Typing the default by hand = no choice; store empty so future
+        // default updates still apply
+        const selectedProvider = getAllProviders()[selectedAI];
+        let model = document.getElementById("model-name").value.trim();
+        if (selectedProvider && model === selectedProvider.defaultModel) {
+          model = "";
+        }
+        setModelFor(selectedAI, model);
 
-        // Update local variables
+        // Update local variables (and the menu label, if the language changed)
         loadConfiguration();
+        registerSettingsMenu();
 
         // Show success message
         const statusDiv = document.getElementById("settings-status");
@@ -1288,7 +1582,7 @@
       .querySelector(".settings-overlay")
       .addEventListener("click", function (e) {
         if (e.target === this) {
-          settingsContainer.remove();
+          closeSettings();
         }
       });
   }
@@ -1554,153 +1848,170 @@
             opacity: 1;
         }
 
-        /* Custom provider management */
-        .custom-provider-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 8px;
-        }
-
-        .custom-provider-header label {
-            margin-bottom: 0;
-        }
-
-        .close-custom-button {
-            background: none;
-            border: none;
-            font-size: 20px;
-            line-height: 1;
-            color: #999;
-            cursor: pointer;
-            padding: 0 4px;
-        }
-
-        .close-custom-button:hover {
-            color: #555;
-        }
-
-        #custom-provider-list {
-            margin-bottom: 10px;
-        }
-
-        .custom-provider-empty {
-            font-size: 12px;
-            color: #999;
-            padding: 4px 0;
-        }
-
-        .custom-provider-item {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 8px;
-            background-color: #f7f7f7;
+        /* Advanced settings (collapsed by default) */
+        .advanced-settings {
+            margin-bottom: 15px;
+            padding: 0 12px;
             border: 1px solid #e0e0e0;
             border-radius: 6px;
-            margin-bottom: 6px;
         }
 
-        .custom-provider-item .cp-name {
-            font-weight: 500;
-            color: #333;
+        .advanced-settings > summary {
+            padding: 10px 0;
             font-size: 13px;
-        }
-
-        .custom-provider-item .cp-type {
-            font-size: 11px;
-            color: #888;
-            background-color: #ececec;
-            border-radius: 4px;
-            padding: 1px 6px;
-            margin-left: auto;
-        }
-
-        .custom-provider-item .cp-edit {
-            background: none;
-            border: 1px solid #cfcfcf;
-            color: #2196f3;
-            font-size: 12px;
-            line-height: 1;
+            font-weight: 500;
+            color: #555;
             cursor: pointer;
-            padding: 3px 8px;
-            border-radius: 4px;
+            user-select: none;
         }
 
-        .custom-provider-item .cp-edit:hover {
-            background-color: #eef5ff;
-        }
-
-        .custom-provider-item .cp-delete {
-            background: none;
-            border: none;
-            color: #c0392b;
-            font-size: 18px;
-            line-height: 1;
-            cursor: pointer;
-            padding: 0 4px;
-        }
-
-        .custom-provider-item .cp-delete:hover {
-            color: #e74c3c;
-        }
-
-        .add-provider-actions {
+        .model-row {
             display: flex;
             gap: 6px;
         }
 
-        .add-provider-actions .add-provider-button {
+        .settings-group .model-row input {
             flex: 1;
+            width: auto;
+            min-width: 0;
         }
 
-        .cancel-edit-button {
-            background-color: #eeeeee;
-            color: #555;
-            border: none;
+        .fetch-models-button {
+            flex: none;
+            padding: 0 12px;
+            border: 1px solid #d1d1d1;
             border-radius: 6px;
-            padding: 8px 14px;
+            background-color: #f5f5f5;
+            color: #333;
             font-size: 13px;
+            white-space: nowrap;
             cursor: pointer;
         }
 
-        .cancel-edit-button:hover {
-            background-color: #e0e0e0;
+        .fetch-models-button:hover {
+            background-color: #e8e8e8;
         }
 
-        .add-provider-form {
+        .fetch-models-button:disabled {
+            opacity: 0.6;
+            cursor: default;
+        }
+
+        .model-status {
+            margin-top: 5px;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+
+        .model-status.success {
+            color: #33691e;
+        }
+
+        .model-status.error {
+            color: #c62828;
+        }
+
+        /* Reply section */
+        .ai-translator-reply {
+            margin-top: 10px;
             display: flex;
             flex-direction: column;
             gap: 6px;
-            padding: 10px;
-            border: 1px dashed #d0d0d0;
-            border-radius: 6px;
         }
 
-        .add-provider-button {
-            background-color: #4caf50;
-            color: white;
-            border: none;
+        .ai-translator-reply-input {
+            width: 100%;
+            box-sizing: border-box;
+            min-height: 44px;
+            margin: 0;
+            padding: 6px 8px;
+            border: 1px solid rgba(0, 0, 0, 0.15);
             border-radius: 6px;
-            padding: 8px;
+            font: inherit;
             font-size: 13px;
+            line-height: 1.5;
+            color: #333;
+            background: #fff;
+            resize: vertical;
+            outline: none;
+        }
+
+        .ai-translator-reply-input:focus {
+            border-color: #5a95f5;
+        }
+
+        .ai-translator-reply-bar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: #666;
+        }
+
+        .ai-translator-reply-lang {
+            font-size: 12px;
+            padding: 2px 4px;
+            margin: 0;
+            border: 1px solid #d1d1d1;
+            border-radius: 4px;
+            background: #fff;
+            color: #333;
+            max-width: 140px;
+        }
+
+        .ai-translator-reply-button {
+            margin-left: auto;
+            background-color: #5a95f5;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            padding: 3px 12px;
+            font-size: 12px;
+            line-height: 1.5;
             cursor: pointer;
         }
 
-        .add-provider-button:hover {
-            background-color: #43a047;
+        .ai-translator-reply-button:hover {
+            background-color: #347af0;
+        }
+
+        .ai-translator-reply-button:disabled {
+            opacity: 0.6;
+            cursor: default;
+        }
+
+        .ai-translator-reply-result {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .ai-translator-reply-text {
+            white-space: pre-wrap;
+            max-height: 30vh;
         }
     `);
 
-  // Register menu command
-  GM_registerMenuCommand(
-    uiTexts[interfaceLanguage].openSettings,
-    createSettingsInterface
-  );
+  // Tampermonkey menu entry, labelled in the interface language. Re-created
+  // after saving settings so a language change shows up without a reload.
+  let settingsMenuId = null;
+  function registerSettingsMenu() {
+    if (settingsMenuId !== null) {
+      // Can't remove the old entry → keep it rather than add a duplicate
+      if (typeof GM_unregisterMenuCommand !== "function") return;
+      GM_unregisterMenuCommand(settingsMenuId);
+    }
+    settingsMenuId = GM_registerMenuCommand(
+      uiTexts[interfaceLanguage].openSettings,
+      createSettingsInterface
+    );
+  }
 
   // Initialise
   migrateLegacyKeyIfNeeded();
+  migrateProvidersIfNeeded();
   loadConfiguration();
+  registerSettingsMenu();
 
   // Add test function, usable in console
   window.testTranslationBox = function (text, isLoading) {
